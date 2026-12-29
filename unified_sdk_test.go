@@ -225,7 +225,7 @@ func mustTimestamp(t *testing.T, s string) int64 {
 func TestUnifiedValidationAndFailures(t *testing.T) {
 	ctx := context.Background()
 	c := newOrderBuilderTestClient(t)
-	for _, params := range []BalanceAllowanceParams{{}, {AssetType: AssetTypeConditional}} {
+	for _, params := range []BalanceAllowanceParams{{}, {AssetType: AssetTypeConditional}, {AssetType: AssetTypeConditionalV2}} {
 		if _, err := c.UpdateBalanceAllowance(ctx, params); err == nil {
 			t.Fatal("invalid balance query accepted")
 		}
@@ -335,5 +335,48 @@ func TestUnifiedBatchPosting(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("invalid batch sent to server: %d calls", calls)
+	}
+}
+
+func TestUnifiedConditionalV2AndVersionFields(t *testing.T) {
+	c := unifiedHTTPClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/balance-allowance":
+			if r.URL.Query().Get("asset_type") != "CONDITIONAL-V2" || r.URL.Query().Get("token_id") != "755734455" || r.URL.Query().Get("signature_type") != "3" {
+				t.Errorf("unexpected balance-allowance query: %s", r.URL.RawQuery)
+			}
+			io.WriteString(w, `{"balance":"123000000","allowances":{"0xe3333700cA9d93003F00f0F71f8515005F6c00Aa":"999999"}}`)
+		case "/book":
+			io.WriteString(w, `{"market":"0xcond","asset_id":"755734455","bids":[],"asks":[],"version":"v2"}`)
+		case "/clob-markets/0xcond":
+			io.WriteString(w, `{"t":[{"t":"755734455","o":"Up"}],"mos":5,"mts":0.01,"v":"v2"}`)
+		case "/markets/0xcond":
+			io.WriteString(w, `{"condition_id":"0xcond","version":"v2"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	bal, err := c.GetBalanceAllowance(context.Background(), BalanceAllowanceParams{
+		AssetType: AssetTypeConditionalV2,
+		TokenID:   "755734455",
+	})
+	if err != nil || bal.Balance != "123000000" {
+		t.Fatalf("conditional-v2 balance = %+v, err = %v", bal, err)
+	}
+
+	book, err := c.GetOrderBook(context.Background(), "755734455")
+	if err != nil || book.Version != "v2" {
+		t.Fatalf("book = %+v, err = %v", book, err)
+	}
+
+	info, err := c.GetCLOBMarketInfo(context.Background(), "0xcond")
+	if err != nil || info.Version != "v2" {
+		t.Fatalf("clob market info = %+v, err = %v", info, err)
+	}
+
+	mkt, err := c.GetMarket(context.Background(), "0xcond")
+	if err != nil || mkt.Version != "v2" {
+		t.Fatalf("market = %+v, err = %v", mkt, err)
 	}
 }

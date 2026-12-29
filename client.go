@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -276,6 +277,31 @@ func (c *Client) SignatureType() SignatureType {
 //   - 若已配置 FunderAddress 且 SignatureType 为 POLY_1271，会校验它与派生结果一致——
 //     防止误把 EOA 当成 deposit wallet 配置进来，链上 isValidSignature 拒签前就报错。
 //   - 其他签名类型直接返回 FunderAddress，因为旧的 proxy/safe 钱包也用同一字段表示。
+func (c *Client) matchesDepositWallet(address string) (bool, error) {
+	if c.signer == nil {
+		return false, errors.New("signer is required to derive deposit wallet address")
+	}
+	derived, err := DeriveDepositWalletAddress(c.signer.Address(), c.chainID)
+	if err != nil {
+		return false, err
+	}
+	if strings.EqualFold(address, derived) {
+		return true, nil
+	}
+	if c.chainID == 137 {
+		cloneCfg := DepositWalletConfig{
+			Factory:        PolygonDepositWalletFactory,
+			Implementation: PolygonDepositWalletImplementation,
+		}
+		if cloneAddr, err := DeriveDepositWalletAddressWithConfig(c.signer.Address(), cloneCfg); err == nil {
+			if strings.EqualFold(address, cloneAddr) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 func (c *Client) DepositWalletAddress() (string, error) {
 	if c.signer == nil && c.funderAddress == "" {
 		return "", fmt.Errorf("signer is required to derive deposit wallet address")
@@ -285,18 +311,22 @@ func (c *Client) DepositWalletAddress() (string, error) {
 		if c.signer == nil {
 			return "", fmt.Errorf("signer is required to derive deposit wallet address")
 		}
-		derived, err := DeriveDepositWalletAddress(c.signer.Address(), c.chainID)
-		if err != nil {
-			return "", err
-		}
-		if c.funderAddress != "" && !strings.EqualFold(c.funderAddress, derived) {
+		if c.funderAddress != "" {
+			matched, err := c.matchesDepositWallet(c.funderAddress)
+			if err != nil {
+				return "", err
+			}
+			if matched {
+				return c.funderAddress, nil
+			}
+			derived, _ := DeriveDepositWalletAddress(c.signer.Address(), c.chainID)
 			return "", fmt.Errorf(
 				"configured FunderAddress %s does not match deposit wallet derived from signer (expected %s); "+
 					"clear FunderAddress to use derivation or fix the configured address",
 				c.funderAddress, derived,
 			)
 		}
-		return derived, nil
+		return DeriveDepositWalletAddress(c.signer.Address(), c.chainID)
 	}
 
 	if c.funderAddress != "" {

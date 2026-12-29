@@ -338,3 +338,112 @@ func assertL1HeadersPresent(t *testing.T, r *http.Request) {
 		}
 	}
 }
+
+func TestBuildL2HeadersAllowsPolyAddressOverride(t *testing.T) {
+	t.Parallel()
+
+	signer, err := NewPrivateKeySigner(testSignerPrivateKey)
+	if err != nil {
+		t.Fatalf("NewPrivateKeySigner() error = %v", err)
+	}
+
+	client, err := NewClient(ClientConfig{
+		Host:          "https://example.com",
+		ChainID:       137,
+		Signer:        signer,
+		SignatureType: SignatureTypePoly1271,
+		Credentials: &APICredentials{
+			Key:        "test-key",
+			Secret:     "k24F8zLg8aVwP2n0BqK3s1y8VwP2n0BqK3s1y8VwP2k=",
+			Passphrase: "test-passphrase",
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewClient() error = %v", err)
+	}
+
+	overrideAddr := "0x9a8010E16c9323Ae13D77359a7EFAE1d0e2a1b27"
+	headers, err := client.BuildL2Headers(context.Background(), L2HeaderArgs{
+		Method:      http.MethodGet,
+		RequestPath: "/balance-allowance",
+		Timestamp:   1712345678,
+		PolyAddress: overrideAddr,
+	})
+	if err != nil {
+		t.Fatalf("BuildL2Headers() error = %v", err)
+	}
+	if got := headers.Get(HeaderPolyAddress); !strings.EqualFold(got, overrideAddr) {
+		t.Fatalf("POLY_ADDRESS = %q, want %q", got, overrideAddr)
+	}
+}
+
+func TestDoL2JSONRetriesWithDepositWalletOn401(t *testing.T) {
+	t.Parallel()
+
+	signer, err := NewPrivateKeySigner(testSignerPrivateKey)
+	if err != nil {
+		t.Fatalf("NewPrivateKeySigner() error = %v", err)
+	}
+
+	cloneAddr, err := DeriveDepositWalletAddressWithConfig(signer.Address(), DepositWalletConfig{
+		Factory:        PolygonDepositWalletFactory,
+		Implementation: PolygonDepositWalletImplementation,
+	})
+	if err != nil {
+		t.Fatalf("DeriveDepositWalletAddressWithConfig() error = %v", err)
+	}
+
+	var requestsReceived []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		polyAddr := r.Header.Get(HeaderPolyAddress)
+		requestsReceived = append(requestsReceived, polyAddr)
+		if strings.EqualFold(polyAddr, signer.Address()) {
+			// First attempt with signer EOA fails with 401
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"Invalid api key"}`))
+			return
+		}
+		if strings.EqualFold(polyAddr, cloneAddr) {
+			// Retry with deposit wallet address succeeds
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"balance":"50000000","allowance":"1000000000"}`))
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+
+	client, err := NewClient(ClientConfig{
+		Host:          server.URL,
+		ChainID:       137,
+		Signer:        signer,
+		SignatureType: SignatureTypePoly1271,
+		FunderAddress: cloneAddr,
+		Credentials: &APICredentials{
+			Key:        "test-key",
+			Secret:     "k24F8zLg8aVwP2n0BqK3s1y8VwP2n0BqK3s1y8VwP2k=",
+			Passphrase: "test-passphrase",
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewClient() error = %v", err)
+	}
+
+	var resp BalanceAllowanceResponse
+	err = client.doL2JSON(context.Background(), http.MethodGet, "/balance-allowance", nil, nil, &resp)
+	if err != nil {
+		t.Fatalf("doL2JSON() unexpected error = %v", err)
+	}
+	if resp.Balance != "50000000" {
+		t.Fatalf("resp.Balance = %q, want %q", resp.Balance, "50000000")
+	}
+	if len(requestsReceived) != 2 {
+		t.Fatalf("expected 2 requests, got %d: %v", len(requestsReceived), requestsReceived)
+	}
+	if !strings.EqualFold(requestsReceived[0], signer.Address()) {
+		t.Errorf("request 0 address = %q, want signer %q", requestsReceived[0], signer.Address())
+	}
+	if !strings.EqualFold(requestsReceived[1], cloneAddr) {
+		t.Errorf("request 1 address = %q, want clone %q", requestsReceived[1], cloneAddr)
+	}
+}

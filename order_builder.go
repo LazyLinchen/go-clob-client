@@ -471,7 +471,7 @@ func (c *Client) resolveOrderMaker(ctx context.Context, requestedMaker string, t
 		if c.signer == nil {
 			return "", errors.New("signer is required to derive deposit wallet address")
 		}
-		derived, err := DeriveDepositWalletAddress(c.signer.Address(), c.chainID)
+		derived, err := c.DepositWalletAddress()
 		if err != nil {
 			return "", fmt.Errorf("derive deposit wallet: %w", err)
 		}

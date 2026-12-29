@@ -86,7 +86,7 @@ func (c *Client) DiscoverFunder(ctx context.Context, params FunderDiscoveryParam
 		}
 		eoa := common.HexToAddress(c.signer.Address()).Hex()
 		result.LookupUser = eoa
-		derived, err := DeriveDepositWalletAddress(eoa, c.chainID)
+		derived, err := c.DepositWalletAddress()
 		if err != nil {
 			return nil, fmt.Errorf("derive deposit wallet: %w", err)
 		}

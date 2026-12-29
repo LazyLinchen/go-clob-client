@@ -111,6 +111,8 @@ type L2HeaderArgs struct {
 	Body []byte
 	// Timestamp 允许调用方显式指定签名时间，留空时按客户端配置生成。
 	Timestamp int64
+	// PolyAddress 允许显式指定 POLY_ADDRESS，留空时使用 signer EOA 地址。
+	PolyAddress string
 }
 
 // BuildL1Headers 根据钱包签名生成 L1 鉴权请求头。
@@ -123,10 +125,10 @@ func (c *Client) BuildL1Headers(ctx context.Context, params L1AuthParams) (http.
 	if timestamp == 0 {
 		if c.useServerTime {
 			var err error
-			// 使用服务端时间可以减少本地时钟偏差导致的鉴权失败。
+			// 使用服务端时间可以减少本地时钟偏差导致的鉴权失败；若服务端接口不可用则回退到本地时钟。
 			timestamp, err = c.GetServerTime(ctx)
-			if err != nil {
-				return nil, fmt.Errorf("get server time for L1 auth: %w", err)
+			if err != nil || timestamp <= 0 {
+				timestamp = time.Now().Unix()
 			}
 		} else {
 			timestamp = time.Now().Unix()
@@ -224,10 +226,10 @@ func (c *Client) BuildL2Headers(ctx context.Context, args L2HeaderArgs) (http.He
 	if timestamp == 0 {
 		if c.useServerTime {
 			var err error
-			// L2 鉴权同样可能受到本地时钟漂移影响。
+			// L2 鉴权同样可能受到本地时钟漂移影响；若服务端接口不可用则回退到本地时钟。
 			timestamp, err = c.GetServerTime(ctx)
-			if err != nil {
-				return nil, fmt.Errorf("get server time for L2 auth: %w", err)
+			if err != nil || timestamp <= 0 {
+				timestamp = time.Now().Unix()
 			}
 		} else {
 			timestamp = time.Now().Unix()
@@ -239,10 +241,15 @@ func (c *Client) BuildL2Headers(ctx context.Context, args L2HeaderArgs) (http.He
 		return nil, err
 	}
 
-	// 与官方 clob-client-v2 对齐：POLY_ADDRESS 一律为 signer EOA。API 凭证登记在
-	// EOA 名下（含 POLY_1271）；deposit wallet 只出现在订单载荷的 maker/funder 中。
+	polyAddress := strings.TrimSpace(args.PolyAddress)
+	if polyAddress == "" {
+		polyAddress = c.signer.Address()
+	}
+
+	// 默认与官方 clob-client-v2 对齐：POLY_ADDRESS 默认为 signer EOA。
+	// 若显式传入 PolyAddress（例如 401 时回退至 Deposit/Proxy 合约地址），则优先使用。
 	headers := make(http.Header, 5)
-	headers.Set(HeaderPolyAddress, c.signer.Address())
+	headers.Set(HeaderPolyAddress, polyAddress)
 	headers.Set(HeaderPolySignature, signature)
 	headers.Set(HeaderPolyTimestamp, fmt.Sprintf("%d", timestamp))
 	headers.Set(HeaderPolyAPIKey, c.creds.credentialKey())
@@ -272,7 +279,42 @@ func (c *Client) doL2JSON(
 		requestBody = body
 	}
 
-	return c.doJSON(ctx, method, requestPath, query, requestBody, headers, dest)
+	err = c.doJSON(ctx, method, requestPath, query, requestBody, headers, dest)
+	if err == nil {
+		return nil
+	}
+
+	// 若返回 401 认证失败，且当前钱包类型具有不同的链上合约地址（如 POLY_1271 的 deposit wallet
+	// 或 POLY_PROXY 的 proxy wallet），尝试以合约地址作为 POLY_ADDRESS 重试一次。
+	// 部分用户从 Polymarket Web UI 导出的 API 凭证注册在合约地址名下，而非底层 EOA 名下。
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusUnauthorized {
+		altAddress := ""
+		if c.signatureType == SignatureTypePoly1271 {
+			if depAddr, depErr := c.DepositWalletAddress(); depErr == nil && depAddr != "" && !strings.EqualFold(depAddr, c.signer.Address()) {
+				altAddress = depAddr
+			}
+		} else if (c.signatureType == SignatureTypePolyProxy || c.signatureType == SignatureTypePolyGnosisSafe) && c.funderAddress != "" && !strings.EqualFold(c.funderAddress, c.signer.Address()) {
+			altAddress = c.funderAddress
+		}
+
+		if altAddress != "" {
+			altHeaders, altHdrErr := c.BuildL2Headers(ctx, L2HeaderArgs{
+				Method:      method,
+				RequestPath: requestPath,
+				Body:        body,
+				PolyAddress: altAddress,
+			})
+			if altHdrErr == nil {
+				retryErr := c.doJSON(ctx, method, requestPath, query, requestBody, altHeaders, dest)
+				if retryErr == nil {
+					return nil
+				}
+			}
+		}
+	}
+
+	return err
 }
 
 func buildPolyHMACSignature(secret string, timestamp int64, method string, requestPath string, body []byte) (string, error) {

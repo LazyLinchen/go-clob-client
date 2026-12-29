@@ -198,7 +198,31 @@ func TestClientDepositWalletAddress(t *testing.T) {
 	if got != poly1271TestDepositWallet {
 		t.Fatalf("matching deposit wallet = %q, want %q", got, poly1271TestDepositWallet)
 	}
-
+	// Explicit FunderAddress that matches legacy clone mode deposit wallet on Polygon 137 is accepted.
+	cloneCfg := DepositWalletConfig{
+		Factory:        PolygonDepositWalletFactory,
+		Implementation: PolygonDepositWalletImplementation,
+	}
+	cloneWallet, err := DeriveDepositWalletAddressWithConfig(signer.Address(), cloneCfg)
+	if err != nil {
+		t.Fatalf("DeriveDepositWalletAddressWithConfig() error = %v", err)
+	}
+	cloneClient, err := NewClient(ClientConfig{
+		ChainID:       137,
+		Signer:        signer,
+		SignatureType: SignatureTypePoly1271,
+		FunderAddress: cloneWallet,
+	})
+	if err != nil {
+		t.Fatalf("NewClient() error = %v", err)
+	}
+	got, err = cloneClient.DepositWalletAddress()
+	if err != nil {
+		t.Fatalf("DepositWalletAddress() error = %v", err)
+	}
+	if got != cloneWallet {
+		t.Fatalf("clone deposit wallet = %q, want %q", got, cloneWallet)
+	}
 	// For non-POLY_1271 (e.g. proxy/safe), DepositWalletAddress still returns the configured
 	// FunderAddress verbatim because legacy wallets use the same field.
 	legacyClient, err := NewClient(ClientConfig{

@@ -172,11 +172,12 @@ func (c *Client) signOrderV2Poly1271(ctx context.Context, order OrderV2, options
 
 	// 防御 SignOrderV2 直接调用绕过 resolveOrderMaker 的场景：
 	// EOA 必须真的拥有 order.Maker 这个 deposit wallet，否则链上 isValidSignature 会拒签。
-	expected, err := DeriveDepositWalletAddress(c.signer.Address(), c.chainID)
+	matched, err := c.matchesDepositWallet(order.Maker)
 	if err != nil {
 		return nil, fmt.Errorf("derive expected deposit wallet: %w", err)
 	}
-	if !strings.EqualFold(order.Maker, expected) {
+	if !matched {
+		expected, _ := DeriveDepositWalletAddress(c.signer.Address(), c.chainID)
 		return nil, fmt.Errorf(
 			"POLY_1271 order.maker %s does not match deposit wallet derived from signer %s (expected %s)",
 			order.Maker, c.signer.Address(), expected,

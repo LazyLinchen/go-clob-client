@@ -70,6 +70,7 @@ type OrderBook struct {
 	TickSize       NumberString `json:"tick_size"`
 	NegRisk        bool         `json:"neg_risk"`
 	LastTradePrice NumberString `json:"last_trade_price"`
+	Version        string       `json:"version,omitempty"`
 }
 
 // PriceResponse 表示价格查询接口响应。
@@ -275,6 +276,7 @@ type CLOBMarketInfo struct {
 	BlockaidEnabled        bool              `json:"ibce"`
 	FeeDetails             FeeDetails        `json:"fd"`
 	MinimumOrderAgeSeconds int64             `json:"oas"`
+	Version                string            `json:"v"`
 }
 
 // UnmarshalJSON 兼容官方文档中的长字段名和线上接口的短字段名。
@@ -299,6 +301,8 @@ func (m *CLOBMarketInfo) UnmarshalJSON(data []byte) error {
 		BlockaidEnabled        bool              `json:"ibce"`
 		FeeDetails             FeeDetails        `json:"fd"`
 		MinimumOrderAgeSeconds int64             `json:"oas"`
+		VersionShort           string            `json:"v"`
+		Version                string            `json:"version"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
@@ -357,6 +361,11 @@ func (m *CLOBMarketInfo) UnmarshalJSON(data []byte) error {
 	m.BlockaidEnabled = wire.BlockaidEnabled
 	m.FeeDetails = wire.FeeDetails
 	m.MinimumOrderAgeSeconds = wire.MinimumOrderAgeSeconds
+	if wire.Version != "" {
+		m.Version = wire.Version
+	} else {
+		m.Version = wire.VersionShort
+	}
 	return nil
 }
 

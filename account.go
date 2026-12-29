@@ -36,8 +36,10 @@ type AssetType string
 const (
 	// AssetTypeCollateral 表示抵押资产。
 	AssetTypeCollateral AssetType = "COLLATERAL"
-	// AssetTypeConditional 表示条件资产。
+	// AssetTypeConditional 表示传统 V1 CTF 条件资产。
 	AssetTypeConditional AssetType = "CONDITIONAL"
+	// AssetTypeConditionalV2 表示 Protocol V2 PositionManager 条件资产。
+	AssetTypeConditionalV2 AssetType = "CONDITIONAL-V2"
 )
 
 // BalanceAllowanceParams 描述余额与授权额度查询参数。
@@ -157,7 +159,7 @@ func (c *Client) balanceAllowanceQuery(params BalanceAllowanceParams) (url.Value
 	assetType := AssetType(strings.ToUpper(strings.TrimSpace(string(params.AssetType))))
 	switch assetType {
 	case AssetTypeCollateral:
-	case AssetTypeConditional:
+	case AssetTypeConditional, AssetTypeConditionalV2:
 		if strings.TrimSpace(params.TokenID) == "" {
 			return nil, errors.New("tokenID is required for conditional assets")
 		}

@@ -82,6 +82,7 @@ type Market struct {
 	AcceptingOrderTimestamp string        `json:"accepting_order_timestamp"`
 	Is5050Outcome           bool          `json:"is_50_50_outcome"`
 	Tags                    []string      `json:"tags"`
+	Version                 string        `json:"version,omitempty"`
 }
 
 // MarketsResponse 表示完整市场列表接口的分页响应。
